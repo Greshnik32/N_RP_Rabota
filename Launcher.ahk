@@ -40,8 +40,8 @@ if !FileExist(UpdaterPath) {
 
 #Include *i Updater.ahk
 
-global LAUNCHER_VERSION := "3.4"
-global CAPTCHA_VERSION  := "1.3.7"
+global LAUNCHER_VERSION := "3.5"
+global CAPTCHA_VERSION  := ""  ; fallback, если не удалось узнать удалённо
 global LAUNCHER_UPDATE_URL := "https://raw.githubusercontent.com/Greshnik32/N_RP_Rabota/refs/heads/Full/updates.txt"
 global CAPTCHA_WINDOW_TITLE := "Решатель капчи"
 
@@ -293,7 +293,6 @@ EnsureTesseract() {
 
     started := false
 
-    ; --- Попытка 1: curl по полному пути (асинхронно) ---
     curlPath := A_WinDir "\System32\curl.exe"
     if !FileExist(curlPath)
         curlPath := "curl.exe"
@@ -310,7 +309,6 @@ EnsureTesseract() {
         logTess("Tesseract-OCR: curl ошибка: " e.Message " — переход на WinHttp")
     }
 
-    ; --- Попытка 2: WinHttp синхронно (как для Common.ahk — проверенно работает) ---
     if (!started) {
         try {
             DownloadFile(TESSERACT_PACK_URL, zipPath)
@@ -333,24 +331,34 @@ EnsureTesseract() {
     SetTimer(PollTessJob, 500)
 }
 
+; ============================================================
+;  ВЕРСИЯ КАПЧИ — ИЗ updates.txt (секция [CaptchaSolver])
+; ============================================================
+GetCaptchaVersionFromUpdates() {
+    global LAUNCHER_UPDATE_URL
+    if (LAUNCHER_UPDATE_URL = "")
+        return ""
+    tmp := A_Temp "\_updates_cap_" A_TickCount ".txt"
+    try {
+        DownloadFile(LAUNCHER_UPDATE_URL, tmp)
+        if FileExist(tmp) {
+            content := FileRead(tmp, "UTF-8")
+            FileDelete(tmp)
+            if RegExMatch(content, "i)\[CaptchaSolver\][^\[]*?Version\s*=\s*([0-9.]+)", &m)
+                return Trim(m[1])
+        }
+    } catch as e {
+        LogMsg("GetCaptchaVersionFromUpdates: " e.Message)
+    }
+    return ""
+}
+
 EnsureCaptchaSolver() {
     global CAPTCHA_SOLVER_URL, CAPTCHA_SOLVER_PATH, CAPTCHA_VERSION, StateFile
 
-    desired := CAPTCHA_VERSION
-    if (desired = "")
-        desired := "0.0.0"
-    try {
-        iniVer := IniRead(StateFile, "captcha", "version", "")
-        if (iniVer = "")
-            iniVer := IniRead(StateFile, "CaptchaSolver", "version", "")
-        if (iniVer != "")
-            desired := iniVer
-    }
-
     localPath := FindCaptchaExe()
-
     if (localPath = "") {
-        LogMsg("CaptchaSolver.exe: не найден, запуск загрузки (желаемая v" desired ")")
+        LogMsg("CaptchaSolver.exe: не найден, запуск загрузки")
         DownloadCaptchaSolver()
         return
     }
@@ -360,6 +368,24 @@ EnsureCaptchaSolver() {
         LogMsg("CaptchaSolver.exe: найден, но версия неизвестна — обновление отложено")
         return
     }
+
+    ; Главный источник истины — updates.txt (секция [CaptchaSolver])
+    desired := GetCaptchaVersionFromUpdates()
+
+    ; Fallback 1: launcher_state.ini
+    if (desired = "") {
+        try {
+            iniVer := IniRead(StateFile, "captcha", "version", "")
+            if (iniVer = "")
+                iniVer := IniRead(StateFile, "CaptchaSolver", "version", "")
+            if (iniVer != "")
+                desired := iniVer
+        }
+    }
+
+    ; Fallback 2: хардкод в коде (последний рубеж)
+    if (desired = "")
+        desired := CAPTCHA_VERSION
 
     if (desired = "" || localVer = desired) {
         LogMsg("CaptchaSolver.exe: v" localVer " актуальна (желаемая v" desired ")")
@@ -401,7 +427,7 @@ GetLocalCaptchaVersion(exePath) {
 }
 
 DownloadCaptchaSolver() {
-    global CAPTCHA_SOLVER_URL, CAPTCHA_SOLVER_PATH
+    global CAPTCHA_SOLVER_URL, CAPTCHA_SOLVER_PATH, StateFile, CAPTCHA_VERSION
 
     if (CAPTCHA_SOLVER_URL = "") {
         LogMsg("CaptchaSolver.exe: URL не задан — пропуск")
@@ -431,6 +457,13 @@ DownloadCaptchaSolver() {
             LogMsg("CaptchaSolver.exe: установлен/обновлён успешно")
 
             try RunWait('"' CAPTCHA_SOLVER_PATH '" --version', A_ScriptDir, "Hide")
+
+            newVer := GetLocalCaptchaVersion(CAPTCHA_SOLVER_PATH)
+            if (newVer != "") {
+                IniWrite(newVer, StateFile, "captcha", "version")
+                CAPTCHA_VERSION := newVer
+                LogMsg("CaptchaSolver.exe: версия обновлена до " newVer)
+            }
 
             ShowToast("Готово", "CaptchaSolver.exe обновлён.", "success")
         } catch as e {
