@@ -40,8 +40,8 @@ if !FileExist(UpdaterPath) {
 
 #Include *i Updater.ahk
 
-global LAUNCHER_VERSION := "3.5"
-global CAPTCHA_VERSION  := ""  ; fallback, если не удалось узнать удалённо
+global LAUNCHER_VERSION := "3.6"
+global CAPTCHA_VERSION  := ""
 global LAUNCHER_UPDATE_URL := "https://raw.githubusercontent.com/Greshnik32/N_RP_Rabota/refs/heads/Full/updates.txt"
 global CAPTCHA_WINDOW_TITLE := "Решатель капчи"
 
@@ -107,6 +107,10 @@ global g_TessJob         := 0
 global g_TessProgressGui := ""
 global g_SystemIssueCount := -1
 global g_CurrentHotkey   := IniRead(StateFile, "settings", "hotkey", "^!n")
+global g_HKCaptureMods   := ""
+
+if (g_CurrentHotkey = "")
+    g_CurrentHotkey := "^!n"
 
 global CLR_BG        := "101216"
 global CLR_CARD      := "1A1D23"
@@ -148,6 +152,52 @@ try {
 } catch as initErr {
     MsgBox("Ошибка при инициализации лаунчера: " initErr.Message, "NOVA RP", "Icon!")
     ExitApp()
+}
+
+; ============================================================
+;  ПРЕОБРАЗОВАНИЕ ХОТКЕЯ AHK <-> ЧЕЛОВЕЧЕСКИЙ ФОРМАТ
+; ============================================================
+HotkeyToHuman(hk) {
+    if (hk = "")
+        return ""
+    result := ""
+    i := 1
+    len := StrLen(hk)
+    while (i <= len) {
+        ch := SubStr(hk, i, 1)
+        if (ch = "^")
+            result .= "Ctrl+"
+        else if (ch = "!")
+            result .= "Alt+"
+        else if (ch = "+")
+            result .= "Shift+"
+        else if (ch = "#")
+            result .= "Win+"
+        else
+            break
+        i++
+    }
+    rest := SubStr(hk, i)
+    if (StrLen(rest) = 1)
+        rest := StrUpper(rest)
+    specialMap := Map(
+        "Up", "↑", "Down", "↓", "Left", "←", "Right", "→"
+    )
+    if (specialMap.Has(rest))
+        rest := specialMap[rest]
+    return result . rest
+}
+
+HumanToHotkey(str) {
+    if (str = "")
+        return ""
+    s := Trim(str)
+    s := RegExReplace(s, "i)\s+", "")
+    s := RegExReplace(s, "i)(ctrl|control)\+", "^")
+    s := RegExReplace(s, "i)alt\+", "!")
+    s := RegExReplace(s, "i)shift\+", "+")
+    s := RegExReplace(s, "i)(win|windows|super)\+", "#")
+    return s
 }
 
 ApplyHotkey() {
@@ -331,9 +381,6 @@ EnsureTesseract() {
     SetTimer(PollTessJob, 500)
 }
 
-; ============================================================
-;  ВЕРСИЯ КАПЧИ — ИЗ updates.txt (секция [CaptchaSolver])
-; ============================================================
 GetCaptchaVersionFromUpdates() {
     global LAUNCHER_UPDATE_URL
     if (LAUNCHER_UPDATE_URL = "")
@@ -369,10 +416,8 @@ EnsureCaptchaSolver() {
         return
     }
 
-    ; Главный источник истины — updates.txt (секция [CaptchaSolver])
     desired := GetCaptchaVersionFromUpdates()
 
-    ; Fallback 1: launcher_state.ini
     if (desired = "") {
         try {
             iniVer := IniRead(StateFile, "captcha", "version", "")
@@ -383,7 +428,6 @@ EnsureCaptchaSolver() {
         }
     }
 
-    ; Fallback 2: хардкод в коде (последний рубеж)
     if (desired = "")
         desired := CAPTCHA_VERSION
 
@@ -692,7 +736,7 @@ EnsureBgImage() {
 }
 
 ; ============================================================
-;  ИНТЕРФЕЙС (компактная версия 680px, без соцсетей)
+;  ИНТЕРФЕЙС
 ; ============================================================
 BuildLauncher() {
     global WorksDir, MyGui, StatusText, HeaderStatus, g_WorkCtrls, LAUNCHER_VERSION, UpdBtn, g_LastWorksCount
@@ -937,6 +981,14 @@ ShowMissingFilesDialog(*) {
 ShowSettingsGui(*) {
     global StateFile, LAUNCHER_VERSION, CAPTCHA_VERSION, FONT_MAIN, CLR_BG, CLR_CARD, CLR_GOLD, CLR_TEXT, CLR_TEXT_DIM, LogFile, MyGui, g_CurrentHotkey
 
+    capVer := CAPTCHA_VERSION
+    if (capVer = "") {
+        lp := FindCaptchaExe()
+        if (lp != "")
+            capVer := GetLocalCaptchaVersion(lp)
+    }
+    capLine := (capVer = "") ? "Капча: не установлена" : "Капча: v" capVer
+
     sGui := Gui("+AlwaysOnTop -Resize -MaximizeBox", "Настройки")
     try {
         if (IsObject(MyGui) && MyGui.Hwnd)
@@ -949,54 +1001,148 @@ ShowSettingsGui(*) {
     sGui.Add("Text", Format("x15 y15 w320 h22 Background{} c{}", CLR_BG, CLR_GOLD), "⚙️ Настройки лаунчера").SetFont("s12 Bold")
     sGui.Add("Text", Format("x15 y50 w320 h60 Background{}", CLR_CARD), "")
     sGui.Add("Text", Format("x25 y58 w300 h16 Background{} c{}", CLR_CARD, CLR_TEXT), "Лаунчер: v" LAUNCHER_VERSION)
-    sGui.Add("Text", Format("x25 y76 w300 h16 Background{} c{}", CLR_CARD, CLR_TEXT_DIM), "Капча: v" CAPTCHA_VERSION)
+    sGui.Add("Text", Format("x25 y76 w300 h16 Background{} c{}", CLR_CARD, CLR_TEXT_DIM), capLine)
     sGui.Add("Text", Format("x25 y92 w300 h16 Background{} c{}", CLR_CARD, CLR_TEXT_DIM), A_ScriptDir)
 
-    sGui.Add("Text", Format("x15 y120 w150 h22 Background{} c{}", CLR_BG, CLR_TEXT), "Хоткей (напр. ^!n):")
-    hkEdit := sGui.Add("Edit", Format("x170 y120 w160 h22 Background{} c{}", CLR_BG, CLR_GOLD), g_CurrentHotkey)
-    
-    saveHkBtn := sGui.Add("Text", Format("x15 y150 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "💾 Сохранить хоткей")
-    saveHkBtn.OnEvent("Click", (*) => (SaveHotkey(hkEdit.Value), sGui.Destroy()))
+    ; === Хоткей (человеческий формат) ===
+    sGui.Add("Text", Format("x15 y120 w65 h22 Background{} c{}", CLR_BG, CLR_TEXT), "Хоткей:")
+    hkEdit := sGui.Add("Edit", Format("x85 y120 w130 h22 Background{} c{}", CLR_BG, CLR_GOLD), HotkeyToHuman(g_CurrentHotkey))
+    hkEdit.SetFont("s9", FONT_MAIN)
 
-    logBtn := sGui.Add("Text", Format("x175 y150 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "📂 Открыть логи")
+    capHkBtn := sGui.Add("Text", Format("x220 y120 w110 h22 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_GOLD), "● Записать")
+    capHkBtn.SetFont("s8 Bold", FONT_MAIN)
+    capHkBtn.OnEvent("Click", (*) => CaptureHotkeyForEdit(hkEdit))
+
+    hintHk := sGui.Add("Text", Format("x15 y148 w320 h16 Background{} c{}", CLR_BG, CLR_TEXT_DIM), "Формат: Ctrl+Alt+N · нажмите ● чтобы записать")
+    hintHk.SetFont("s8", FONT_MAIN)
+
+    saveHkBtn := sGui.Add("Text", Format("x15 y175 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "💾 Сохранить хоткей")
+    saveHkBtn.SetFont("s9 Bold", FONT_MAIN)
+    saveHkBtn.OnEvent("Click", (*) => OnSaveHotkeyClick(hkEdit, sGui))
+
+    logBtn := sGui.Add("Text", Format("x175 y175 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "📂 Открыть логи")
+    logBtn.SetFont("s9 Bold", FONT_MAIN)
     logBtn.OnEvent("Click", (*) => Run('notepad.exe "' . LogFile . '"'))
 
-    resetBtn := sGui.Add("Text", Format("x175 y190 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "🗑 Очистить логи")
+    resetBtn := sGui.Add("Text", Format("x175 y213 w150 h32 +0x200 +0x100 Center Background{} c{}", CLR_CARD, CLR_TEXT), "🗑 Очистить логи")
+    resetBtn.SetFont("s9 Bold", FONT_MAIN)
     resetBtn.OnEvent("Click", (*) => (TryDeleteLog(), ShowToast("Успех", "Логи очищены", "success")))
 
-    autoCap := sGui.Add("Checkbox", Format("x15 y195 w150 h24 Background{} c{}", CLR_BG, CLR_TEXT), "Запуск капчи")
+    autoCap := sGui.Add("Checkbox", Format("x15 y217 w150 h24 Background{} c{}", CLR_BG, CLR_TEXT), "Запуск капчи")
     autoCap.Value := (IniRead(StateFile, "captcha", "autostart", "0") = "1")
     autoCap.OnEvent("Click", (*) => IniWrite(autoCap.Value ? "1" : "0", StateFile, "captcha", "autostart"))
 
-    closeBtn := sGui.Add("Text", Format("x15 y240 w310 h32 +0x200 +0x100 Center Background{} c{}", CLR_GOLD, CLR_BG), "Закрыть")
+    closeBtn := sGui.Add("Text", Format("x15 y253 w310 h32 +0x200 +0x100 Center Background{} c{}", CLR_GOLD, CLR_BG), "Закрыть")
+    closeBtn.SetFont("s10 Bold", FONT_MAIN)
     closeBtn.OnEvent("Click", (*) => sGui.Destroy())
 
     sGui.OnEvent("Escape", (*) => sGui.Destroy())
-    sGui.Show("w350 h295 Center")
+    sGui.Show("w350 h305 Center")
     try WinActivate("ahk_id " sGui.Hwnd)
     SetAcrylic(sGui.Hwnd)
+}
+
+OnSaveHotkeyClick(hkEdit, sGui) {
+    hk := HumanToHotkey(hkEdit.Value)
+    if (SaveHotkey(hk))
+        sGui.Destroy()
 }
 
 SaveHotkey(newHk) {
     global StateFile, g_CurrentHotkey
     if (newHk = "") {
         ShowToast("Ошибка", "Хоткей не может быть пустым", "error")
-        return
+        return false
     }
-    
+
     try {
         Hotkey(newHk, "On")
         Hotkey(newHk, "Off")
     } catch {
-        ShowToast("Ошибка", "Неверный формат хоткея!`nПример: ^!n (Ctrl+Alt+N)", "error")
-        return
+        ShowToast("Ошибка", "Неверный формат хоткея!`nПример: Ctrl+Alt+N", "error")
+        return false
     }
 
     try Hotkey(g_CurrentHotkey, "Off")
     g_CurrentHotkey := newHk
     IniWrite(newHk, StateFile, "settings", "hotkey")
     ApplyHotkey()
-    ShowToast("Успех", "Хоткей изменен на: " newHk, "success")
+    ShowToast("Успех", "Хоткей изменён на: " HotkeyToHuman(newHk), "success")
+    return true
+}
+
+; === Захват комбинации клавиш ===
+HKCapturePoll(*) {
+    global g_HKCaptureMods
+    m := ""
+    if (GetKeyState("LControl", "P") || GetKeyState("RControl", "P"))
+        m .= "^"
+    if (GetKeyState("LAlt", "P") || GetKeyState("RAlt", "P"))
+        m .= "!"
+    if (GetKeyState("LShift", "P") || GetKeyState("RShift", "P"))
+        m .= "+"
+    if (GetKeyState("LWin", "P") || GetKeyState("RWin", "P"))
+        m .= "#"
+    if (m != "")
+        g_HKCaptureMods := m
+}
+
+CaptureHotkeyForEdit(editCtrl) {
+    global g_HKCaptureMods, g_CurrentHotkey
+
+    if !IsObject(editCtrl)
+        return
+
+    editCtrl.Value := "…"
+    g_HKCaptureMods := ""
+
+    SetTimer(HKCapturePoll, 10)
+    Sleep(100)
+
+    ih := InputHook("L1 T5")
+    ih.KeyOpt("{All}", "SN")
+    ih.KeyOpt("{LControl}{RControl}{LShift}{RShift}{LAlt}{RAlt}{LWin}{RWin}", "I")
+    ih.Start()
+    ih.Wait()
+
+    SetTimer(HKCapturePoll, 0)
+
+    if (ih.EndReason = "Timeout") {
+        editCtrl.Value := HotkeyToHuman(g_CurrentHotkey)
+        ShowToast("Отмена", "Хоткей не изменён (таймаут)", "info")
+        return
+    }
+
+    rawKey := ih.Input
+    if (StrLen(rawKey) > 2 && SubStr(rawKey, 1, 1) = "{" && SubStr(rawKey, -1) = "}")
+        rawKey := SubStr(rawKey, 2, StrLen(rawKey) - 2)
+
+    if (rawKey = "" || rawKey ~= "i)^(L|R)?(Control|Ctrl|Alt|Shift|Win)$") {
+        editCtrl.Value := HotkeyToHuman(g_CurrentHotkey)
+        ShowToast("Ошибка", "Нажмите клавишу вместе с модификатором", "error")
+        return
+    }
+
+    mods := g_HKCaptureMods
+    if (mods = "") {
+        if (GetKeyState("LControl", "P") || GetKeyState("RControl", "P"))
+            mods .= "^"
+        if (GetKeyState("LAlt", "P") || GetKeyState("RAlt", "P"))
+            mods .= "!"
+        if (GetKeyState("LShift", "P") || GetKeyState("RShift", "P"))
+            mods .= "+"
+        if (GetKeyState("LWin", "P") || GetKeyState("RWin", "P"))
+            mods .= "#"
+    }
+
+    if (mods = "") {
+        editCtrl.Value := HotkeyToHuman(g_CurrentHotkey)
+        ShowToast("Ошибка", "Нужна комбинация с Ctrl / Alt / Shift / Win", "error")
+        return
+    }
+
+    hk := mods . rawKey
+    editCtrl.Value := HotkeyToHuman(hk)
 }
 
 OnMessage(0x0020, WM_SETCURSOR)
@@ -1125,12 +1271,12 @@ SetupTray() {
     global g_CurrentHotkey
     A_IconTip := "NOVA RP — панель работ"
     A_TrayMenu.Delete()
-    A_TrayMenu.Add("Показать панель", (*) => ToggleLauncher())
+    A_TrayMenu.Add("Показать панель (" HotkeyToHuman(g_CurrentHotkey) ")", (*) => ToggleLauncher())
     A_TrayMenu.Add("Папка works",    (*) => Run(WorksDir))
     A_TrayMenu.Add("Обновить",       (*) => RebuildLauncher())
     A_TrayMenu.Add()
     A_TrayMenu.Add("Выход",          (*) => ExitApp())
-    A_TrayMenu.Default := "Показать панель"
+    A_TrayMenu.Default := "Показать панель (" HotkeyToHuman(g_CurrentHotkey) ")"
 }
 
 ToggleLauncher(*) {
@@ -1202,7 +1348,7 @@ OnEscapeKey(*) {
         return
     SaveWinPos()
     try MyGui.Hide()
-    ShowToast("Свёрнуто в трей", "Открыть снова: " g_CurrentHotkey, "info")
+    ShowToast("Свёрнуто в трей", "Открыть снова: " HotkeyToHuman(g_CurrentHotkey), "info")
 }
 
 ScanWorks(dir) {
