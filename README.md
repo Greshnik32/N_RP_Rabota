@@ -206,17 +206,6 @@ NOVA_RP_Rabota/
 
 ---
 
-## 🧑‍💻 Сборка `CaptchaSolver.exe` из `solver_gui.py`
-
-```bash
-pip install opencv-python numpy pytesseract pyautogui mss pillow pyinstaller
-pyinstaller --onefile --noconsole --name CaptchaSolver solver_gui.py
-```
-
-Готовый `.exe` появится в `dist\CaptchaSolver.exe`. Загрузите его ассетом в релиз `Tesseract-CaptchaSolver`.
-
----
-
 ## 📜 Лицензия и авторство
 
 Автор: **GRESHNIK32**
